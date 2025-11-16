@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from urllib.parse import unquote
+import time
 
 # ---------------- CONFIGURAZIONE UTENTE ----------------
 
@@ -34,10 +35,17 @@ from urllib.parse import unquote
 #       "20:00-21:00",
 #       "10:00-12:00"
 #   ]
+#
+#   # Tempo tra un tentativo e l’altro (secondi)
+#   RETRY_INTERVAL = 10  # es. 10 secondi
+#
+#   # Durata massima dei tentativi (secondi)
+#   MAX_RETRY_TIME = 300  # es. 300 secondi = 5 minuti
+#
 #   TESTING = False # Default settato a False. Se True, completa tutto ma non invia la richieste di prenotazione finale (per testing)
 
 from config import (
-    USERNAME, PASSWORD,
+    MAX_RETRY_TIME, RETRY_INTERVAL, USERNAME, PASSWORD,
     USER_CF, USER_NAME,
     AREA_ID, SERVICE_ID,
     PREFERRED_SLOTS, TESTING
@@ -217,20 +225,34 @@ def do_store_and_confirm(date_str, chosen_range, duration_seconds):
     return entry_id
 
 def main():
-    # Effettua login CAS + auth_planning
     login_cas_and_auth()
-    # Trova slot per oggi
-    today, chosen_range, duration = find_slot_for_today()
-    if not chosen_range:
-        print("Nessuno degli orari selezionati è disponibile oggi. Termino.")
-        return
-    # Salvo le informazioni e confermo la prenotazione
-    print(f"[6/8] Scelto slot: {chosen_range} (durata {duration/3600} ore). Procedo con store/confirm...")
-    entry = do_store_and_confirm(today, chosen_range, duration)
-    if entry:
-        print("PRENOTAZIONE EFFETTUATA CORRETTAMENTE con entry id:", entry)
-    else:
-        print("PRENOTAZIONE FALLITA.")
+
+    start_time = time.time()
+    attempt = 1
+
+    while True:
+        print(f"\n--- Tentativo #{attempt} ---")
+        today, chosen_range, duration = find_slot_for_today()
+
+        if chosen_range:
+            print(f"[6/8] Slot trovato: {chosen_range}. Procedo...")
+            entry = do_store_and_confirm(today, chosen_range, duration)
+            if entry:
+                print("PRENOTAZIONE EFFETTUATA CORRETTAMENTE")
+                return
+            else:
+                print("Prenotazione fallita, riprovo...")
+
+        elapsed = time.time() - start_time
+
+        if elapsed > MAX_RETRY_TIME:
+            print("Tempo massimo superato. Interrompo.")
+            return
+        
+        print(f"Nessuno slot disponibile. Riprovo tra {RETRY_INTERVAL} secondi...")
+        time.sleep(RETRY_INTERVAL)
+        attempt += 1
+
 
 if __name__ == "__main__":
     main()
