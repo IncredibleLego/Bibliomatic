@@ -1,0 +1,42 @@
+name: Bibliomatic Auto Booking
+
+on:
+  schedule:
+    - cron: "58 12 * * *"   # Esempio: 13:58 italiane → 12:58 UTC
+  workflow_dispatch: {}      # Permette di eseguire manualmente
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install requests beautifulsoup4 python-dotenv
+
+      - name: Run Bibliomatic
+        env:
+          BIBLIO_ENABLE: ${{ secrets.BIBLIO_ENABLE }}
+          BIBLIO_USERNAME: ${{ secrets.BIBLIO_USERNAME }}
+          BIBLIO_PASSWORD: ${{ secrets.BIBLIO_PASSWORD }}
+          BIBLIO_CF: ${{ secrets.BIBLIO_CF }}
+          BIBLIO_NAME: ${{ secrets.BIBLIO_NAME }}
+
+          BIBLIO_AREA: ${{ secrets.BIBLIO_AREA }}
+          BIBLIO_SERVICE: ${{ secrets.BIBLIO_SERVICE }}
+          BIBLIO_SLOTS: ${{ secrets.BIBLIO_SLOTS }}
+
+          BIBLIO_RETRY_INTERVAL: ${{ secrets.BIBLIO_RETRY_INTERVAL }}
+          BIBLIO_MAX_RETRY_TIME: ${{ secrets.BIBLIO_MAX_RETRY_TIME }}
+
+          BIBLIO_TESTING: ${{ secrets.BIBLIO_TESTING }}
+        run: |
+          python3 bibliomatic.py
