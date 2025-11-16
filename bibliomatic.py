@@ -10,52 +10,50 @@ Script automatico per prenotazione Biblioteca Unimi via portalePlanningAPI che:
 - conferma con POST /entry/confirm/{entry} la prenotazione
 """
 
+import os
 import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from urllib.parse import unquote
 import time
-from config import ENABLE
+
+USERNAME = os.getenv("BIBLIO_USERNAME")
+PASSWORD = os.getenv("BIBLIO_PASSWORD")
+
+USER_CF = os.getenv("BIBLIO_CF")
+USER_NAME = os.getenv("BIBLIO_NAME")
+
+AREA_ID = int(os.getenv("BIBLIO_AREA", "25"))
+SERVICE_ID = int(os.getenv("BIBLIO_SERVICE", "50"))
+
+# SLOT: lista separata da virgole
+slots_raw = os.getenv("BIBLIO_SLOTS", "")
+PREFERRED_SLOTS = [s.strip() for s in slots_raw.split(",") if s.strip()]
+
+# Tentativi retry
+RETRY_INTERVAL = int(os.getenv("BIBLIO_RETRY_INTERVAL", "20"))
+MAX_RETRY_TIME = int(os.getenv("BIBLIO_MAX_RETRY_TIME", "900"))
+
+# Interpreter booleani
+def str_to_bool(val):
+    return str(val).strip().lower() in ("1", "true", "yes")
+
+TESTING = str_to_bool(os.getenv("BIBLIO_TESTING", "false"))
+ENABLE  = str_to_bool(os.getenv("BIBLIO_ENABLE", "true"))
+
+print("=== BIBLIOMATIC START ===")
+print("ENABLE =", ENABLE)
+print("TESTING =", TESTING)
+print("SLOTS =", PREFERRED_SLOTS)
+print("AREA =", AREA_ID, "SERVICE =", SERVICE_ID)
+print("==========================")
+
 
 if not ENABLE:
     print("BIBLIO_ENABLE=False -> Script disattivato, esco.")
     exit()
 
-
-# ---------------- CONFIGURAZIONE UTENTE ----------------
-
-# I dati sono importati da un fine separato config.py. Esso deve essere così strutturato:
-#
-#   USERNAME = "*inserire mail univeristaria*" es. "mario.rossi@studenti.unimi.it"
-#   PASSWORD = "*inserire password*" es. "PasswordDiMario123"
-#
-#   USER_CF = "*inserire codice fiscale*" es. "RSSMRA00A01F205F"
-#   USER_NAME = "*inserire nome e cognome*" es. "Rossi Mario"
-#
-#   AREA_ID = 25       # Inserire codice della Biblioteca voluta. BICF = 25
-#   SERVICE_ID = 50    # Inserire codice del tipo di prenotazione voluto. 1° Piano, Last Minute = 50, Aula Studio = 90
-#
-#   PREFERRED_SLOTS = [ # Inserire le fasce orarie preferite in ordine di priorità
-#       "10:00-11:00",
-#       "20:00-21:00",
-#       "10:00-12:00"
-#   ]
-#
-#   # Tempo tra un tentativo e l’altro (secondi)
-#   RETRY_INTERVAL = 10  # es. 10 secondi
-#
-#   # Durata massima dei tentativi (secondi)
-#   MAX_RETRY_TIME = 300  # es. 300 secondi = 5 minuti
-#
-#   TESTING = False # Default settato a False. Se True, completa tutto ma non invia la richieste di prenotazione finale (per testing)
-
-from config import (
-    MAX_RETRY_TIME, RETRY_INTERVAL, USERNAME, PASSWORD,
-    USER_CF, USER_NAME,
-    AREA_ID, SERVICE_ID,
-    PREFERRED_SLOTS, TESTING
-)
 
 # Endpoints: CAS login, portalePlanningAPI
 CAS_LOGIN_URL = (
