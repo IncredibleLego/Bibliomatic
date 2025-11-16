@@ -2,7 +2,7 @@ name: Bibliomatic Auto Booking
 
 on:
   schedule:
-    - cron: "35 17 * * *"   # Esempio: 13:58 italiane → 12:58 UTC
+    - cron: "00 6 * * *"   # Esempio: 13:58 italiane -> 12:58 UTC
   workflow_dispatch: {}      # Permette di eseguire manualmente
 
 jobs:
