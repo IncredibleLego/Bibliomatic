@@ -3,3 +3,4 @@ config.py
 __pycache__/
 bibliomatic_auto.sh
 bibliomatic_nightwatch.sh
+log_biblio.txt
