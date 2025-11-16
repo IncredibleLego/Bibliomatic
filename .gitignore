@@ -1,3 +1,5 @@
 config.py
 ./pycache/
 __pycache__/
+bibliomatic_auto.sh
+bibliomatic_nightwatch.sh
