@@ -16,6 +16,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from urllib.parse import unquote
 import time
+from config import ENABLE
+
+if not ENABLE:
+    print("BIBLIO_ENABLE=False -> Script disattivato, esco.")
+    exit()
+
 
 # ---------------- CONFIGURAZIONE UTENTE ----------------
 
