@@ -2,6 +2,8 @@
 
 Bibliomatic è uno script Python che consente di prenotare automaticamente la biblioteca dell'Università Statale di Milano
 
+![Bibliomatic](./Assets/Bibliomatic.png)
+
 Inserendo le proprie credenziali permette di
 - Effettua login Unimi
 - controlla schedule per la data corrente e prova le fasce in ordine
@@ -12,38 +14,13 @@ Inserendo le proprie credenziali permette di
 
 ## Utilizzo
 
-1) Importare il file `bibliomatic.py`
-2) Creare nella stessa directory un file `config.py` che dovrà essere così popolato:
+Lo script può essere utilizzato automaticamente tramite Github Workflow
 
-```python
-USERNAME = "*inserire mail univeristaria*" # es. "mario.rossi@studenti.unimi.it"
-PASSWORD = "*inserire password*" # es. "PasswordDiMario123"
+1) Impostare le variabli d'ambiente con i dati forniti nel file come Github Secrets
+2) Modificare il file biblio.yml per eseguire lo script all'orario voluto (in UTC)
+3) Commit dello yaml sulla repository
+4) Lo script verrà eseguito all'orario corrispondente
 
-USER_CF = "*inserire codice fiscale*" # es. "RSSMRA00A01F205F"
-USER_NAME = "*inserire nome e cognome*" # es. "Rossi Mario"
-
-REA_ID = 25       # Inserire codice della Biblioteca voluta. BICF = 25
-SERVICE_ID = 50    # Inserire codice del tipo di prenotazione voluto. 1° Piano, Last Minute = 50, Aula Studio = 90
-
-PREFERRED_SLOTS = [ # Inserire le fasce orarie preferite in ordine di priorità
-    "10:00-11:00",
-    "20:00-21:00",
-    "10:00-12:00"
-]
-
-# Tempo tra un tentativo e l’altro (secondi)
-RETRY_INTERVAL = 10  
-
-# Durata massima dei tentativi (secondi)
-MAX_RETRY_TIME = 300  
-
-# Modalità TESTING: Se True, non invia le richieste di prenotazione (per testing)
-TESTING = False
-```
-3) Eseguire lo script con
-
-```bash
-python3 ./bibliomatic.py
-```
+Per utilizzare lo script manualmente, occorre modificare `bibliomatic.py` inserendo i propri dati anzichè importare i secrets da Github
 
 Francesco Corrado 2025
