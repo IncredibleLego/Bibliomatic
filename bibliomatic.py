@@ -24,8 +24,8 @@ PASSWORD = os.getenv("BIBLIO_PASSWORD")
 USER_CF = os.getenv("BIBLIO_CF")
 USER_NAME = os.getenv("BIBLIO_NAME")
 
-AREA_ID = int(os.getenv("BIBLIO_AREA", "25"))
-SERVICE_ID = int(os.getenv("BIBLIO_SERVICE", "50"))
+AREA_ID = int(os.getenv("BIBLIO_AREA", "25")) # BICF
+SERVICE_ID = int(os.getenv("BIBLIO_SERVICE", "50")) # 1° Piano Last Minute = 50, Ground Floor = 92, Aula Studio = 90
 
 # SLOT: lista separata da virgole
 slots_raw = os.getenv("BIBLIO_SLOTS", "")
@@ -39,8 +39,8 @@ MAX_RETRY_TIME = int(os.getenv("BIBLIO_MAX_RETRY_TIME", "900"))
 def str_to_bool(val):
     return str(val).strip().lower() in ("1", "true", "yes")
 
-TESTING = str_to_bool(os.getenv("BIBLIO_TESTING", "false"))
-ENABLE  = str_to_bool(os.getenv("BIBLIO_ENABLE", "true"))
+TESTING = str_to_bool(os.getenv("BIBLIO_TESTING", "false")) # Se True, completa tutto ma non invia la richieste di prenotazione finale (per testing)
+ENABLE  = str_to_bool(os.getenv("BIBLIO_ENABLE", "true")) # Se False, disabilita lo script
 
 print("=== BIBLIOMATIC START ===")
 print("ENABLE =", ENABLE)
