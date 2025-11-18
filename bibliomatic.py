@@ -20,11 +20,10 @@ import time
 
 USERNAME = os.getenv("BIBLIO_USERNAME")
 PASSWORD = os.getenv("BIBLIO_PASSWORD")
-
 USER_CF = os.getenv("BIBLIO_CF")
 USER_NAME = os.getenv("BIBLIO_NAME")
 
-AREA_ID = int(os.getenv("BIBLIO_AREA", "25")) # BICF
+AREA_ID = int(os.getenv("BIBLIO_AREA", "25")) # BICF = 25
 SERVICE_ID = int(os.getenv("BIBLIO_SERVICE", "50")) # 1° Piano Last Minute = 50, Ground Floor = 92, Aula Studio = 90
 
 # SLOT: lista separata da virgole
@@ -32,7 +31,7 @@ slots_raw = os.getenv("BIBLIO_SLOTS", "")
 PREFERRED_SLOTS = [s.strip() for s in slots_raw.split(",") if s.strip()]
 
 # Tentativi retry
-RETRY_INTERVAL = int(os.getenv("BIBLIO_RETRY_INTERVAL", "20"))
+RETRY_INTERVAL = int(os.getenv("BIBLIO_RETRY_INTERVAL", "30"))
 MAX_RETRY_TIME = int(os.getenv("BIBLIO_MAX_RETRY_TIME", "900"))
 
 # Interpreter booleani
@@ -47,13 +46,12 @@ print("ENABLE =", ENABLE)
 print("TESTING =", TESTING)
 print("SLOTS =", PREFERRED_SLOTS)
 print("AREA =", AREA_ID, "SERVICE =", SERVICE_ID)
+print("RETRY_INTERVAL =", RETRY_INTERVAL, "MAX_RETRY_TIME =", MAX_RETRY_TIME)
 print("==========================")
-
 
 if not ENABLE:
     print("BIBLIO_ENABLE=False -> Script disattivato, esco.")
     exit()
-
 
 # Endpoints: CAS login, portalePlanningAPI
 CAS_LOGIN_URL = (
@@ -64,8 +62,6 @@ BASE_API = "https://prenotabiblio.sba.unimi.it/portalePlanningAPI/api"
 PORTALE_BIBLIO_URL = "https://prenotabiblio.sba.unimi.it/portalePlanning/biblio"
 
 TZ = ZoneInfo("Europe/Rome")
-# ---------------------------------------------------------------------------------
-
 s = requests.Session()
 s.headers.update({"User-Agent": "Mozilla/5.0 (auto-book-ready)", "Accept": "application/json, text/javascript, */*; q=0.01"})
 
@@ -256,7 +252,6 @@ def main():
         print(f"Nessuno slot disponibile. Riprovo tra {RETRY_INTERVAL} secondi...")
         time.sleep(RETRY_INTERVAL)
         attempt += 1
-
 
 if __name__ == "__main__":
     main()
