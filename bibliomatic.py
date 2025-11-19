@@ -194,8 +194,9 @@ def do_store_and_confirm(date_str, chosen_range, duration_seconds):
     print("[7/8] Payload pronto per essere inviato ad /entry/store")
     # print(payload) # Uncomment per debug completo del payload
     if TESTING:
-        print("TESTING=True -> Il programma è stato avviato in modalita testing quindi non invio la richiesta. Termino qui.")
-        return None
+        print("TESTING=True -> Il programma è stato avviato in modalita testing quindi non invio la richiesta.")
+        print("Simulo una prenotazione avvenuta correttamente per terminare.")
+        return "TEST_ENTRY"
 
     r = s.post(f"{BASE_API}/entry/store", json=payload)
     # print("   /entry/store status:", r.status_code) # Uncomment per debug completo dello status
