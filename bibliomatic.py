@@ -225,6 +225,16 @@ def do_store_and_confirm(date_str, chosen_range, duration_seconds):
     return entry_id
 
 def main():
+    now = datetime.now(TZ)
+    target = now.replace(hour=7, minute=0, second=0, microsecond=0)
+    if now < target:
+        delta = (target - now).total_seconds()
+        print(f"[0/8] Attualmente sono le {now.time().strftime('%H:%M:%S')}. Attendo le 07:00 per eseguire. Tempo rimasto: ({int(delta)} secondi)")
+        time.sleep(delta)
+        print("[0/8] Sono le ore 7:00. Procedo con il login e la prenotazione")
+    else:
+        print(f"[0/8] È già passata l’ora target ({now.time().strftime('%H:%M:%S')}). Procedo subito con il login e la prenotazione")
+
     login_cas_and_auth()
 
     start_time = time.time()
