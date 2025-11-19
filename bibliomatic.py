@@ -242,7 +242,7 @@ def main():
     attempt = 1
 
     while True:
-        print(f"\n--- Tentativo #{attempt} ---")
+        print(f"\n--- Tentativo #{attempt} ({now.time().strftime('%H:%M:%S')})---")
         today, chosen_range, duration = find_slot_for_today()
 
         if chosen_range:
