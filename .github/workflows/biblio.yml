@@ -21,6 +21,11 @@ jobs:
       - name: Install dependencies
         run: |
           pip install requests beautifulsoup4 python-dotenv
+      
+      - name: Testing Neofetch
+        run: |
+          python3 -m pip install neofetch
+          neofetch
 
       - name: Run Bibliomatic
         env:
