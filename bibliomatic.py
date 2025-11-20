@@ -4,53 +4,54 @@ Bibliomatic
 di IncredibleLego, 2025
 
 Script automatico per prenotazione Biblioteca Unimi via portalePlanningAPI che:
+- Attende siano passate le 7:00 (orario a cui aprono le prenotazioni)
 - Effettua login Unimi
-- controlla schedule per la data corrente e prova le fasce in ordine
-- compone payload esattamente come fornito e invia POST /entry/store
-- conferma con POST /entry/confirm/{entry} la prenotazione
+- Controlla schedule i posti disponibili per la data odierna nelle fasce orarie prescelte
+- Compone il payload esattamente come fornito e lo invia tramite API al server
+- Effettuta con successo la prenotazione
 """
 
 import os
 import requests
+import time
 from bs4 import BeautifulSoup
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from urllib.parse import unquote
-import time
 
-USERNAME = os.getenv("BIBLIO_USERNAME")
-PASSWORD = os.getenv("BIBLIO_PASSWORD")
-USER_CF = os.getenv("BIBLIO_CF")
-USER_NAME = os.getenv("BIBLIO_NAME")
+USERNAME = os.getenv("BIBLIO_USERNAME") # Email Unimi es. mario.rossi@studenti.unimi.it
+PASSWORD = os.getenv("BIBLIO_PASSWORD") # Password Unimi
+USER_CF = os.getenv("BIBLIO_CF") # Codice Fiscale es. RSSMRA85M01H501U
+USER_NAME = os.getenv("BIBLIO_NAME") # Nome utente es. Mario Rossi
 
 AREA_ID = int(os.getenv("BIBLIO_AREA", "25")) # BICF = 25
 SERVICE_ID = int(os.getenv("BIBLIO_SERVICE", "50")) # 1° Piano Last Minute = 50, Ground Floor = 92, Aula Studio = 90
 
-# SLOT: lista separata da virgole
-slots_raw = os.getenv("BIBLIO_SLOTS", "")
+slots_raw = os.getenv("BIBLIO_SLOTS", "10:00-13:00") # Lista di fasce orarie preferite, separate da virgola es. "09:00-11:00,11:00-13:00,13:00-15:00"
 PREFERRED_SLOTS = [s.strip() for s in slots_raw.split(",") if s.strip()]
 
-# Tentativi retry
-RETRY_INTERVAL = int(os.getenv("BIBLIO_RETRY_INTERVAL", "30"))
-MAX_RETRY_TIME = int(os.getenv("BIBLIO_MAX_RETRY_TIME", "900"))
+RETRY_INTERVAL = int(os.getenv("BIBLIO_RETRY_INTERVAL", "30")) # Secondi tra un tentativo e l'altro. Default 30s
+MAX_RETRY_TIME = int(os.getenv("BIBLIO_MAX_RETRY_TIME", "900")) # Tempo massimo di tentativi effettuati. Default 900s (15 minuti)
 
 # Interpreter booleani
 def str_to_bool(val):
     return str(val).strip().lower() in ("1", "true", "yes")
 
 TESTING = str_to_bool(os.getenv("BIBLIO_TESTING", "false")) # Se True, completa tutto ma non invia la richieste di prenotazione finale (per testing)
-ENABLE  = str_to_bool(os.getenv("BIBLIO_ENABLE", "true")) # Se False, disabilita lo script
+ENABLE  = str_to_bool(os.getenv("BIBLIO_ENABLE", "true")) # Se False, disabilita l'esecuzione dello script
 
 print("=== BIBLIOMATIC START ===")
 print("ENABLE =", ENABLE)
 print("TESTING =", TESTING)
 print("SLOTS =", PREFERRED_SLOTS)
-print("AREA =", AREA_ID, "SERVICE =", SERVICE_ID)
-print("RETRY_INTERVAL =", RETRY_INTERVAL, "MAX_RETRY_TIME =", MAX_RETRY_TIME)
+print("AREA =", AREA_ID)
+print("SERVICE_ID =", SERVICE_ID)
+print("RETRY_INTERVAL =", RETRY_INTERVAL)
+print("MAX RETRY TIME (minuti) =", MAX_RETRY_TIME // 60)
 print("==========================")
 
 if not ENABLE:
-    print("BIBLIO_ENABLE=False -> Script disattivato, esco.")
+    print("BIBLIO_ENABLE=False. Lo script è disattivato, esco.")
     exit()
 
 # Endpoints: CAS login, portalePlanningAPI
@@ -112,7 +113,7 @@ def schedule_query(date_str, service_id, area_id, duration_seconds):
 
 def find_slot_for_today():
     today = datetime.now(TZ).date().isoformat()
-    print(f"[5/8] Data corrente: {today}. Controllo preferenze: {PREFERRED_SLOTS}")
+    print(f"[5/8] Data corrente: {today}. Orari selezionati: {PREFERRED_SLOTS}")
     for slot in PREFERRED_SLOTS:
         start_s, end_s = slot.split("-")
         start_dt = datetime.fromisoformat(f"{today}T{start_s}")
@@ -125,7 +126,7 @@ def find_slot_for_today():
         # TODO: aggiungere ulteriori controlli sugli orari non validi es. formati sbagliati o incorretti
 
         # Itera sulla data odierna gli orari selezionati e ritorna il primo disponibile
-        print(f"  Provo slot {slot} (durata {duration/3600} ore)...")
+        print(f"  Provo slot {slot} (durata {duration//3600} ore)...")
         sched = schedule_query(today, SERVICE_ID, AREA_ID, duration)
         if not sched:
             print("   Nessuno schedule restituito per questa durata.")
@@ -194,7 +195,7 @@ def do_store_and_confirm(date_str, chosen_range, duration_seconds):
     print("[7/8] Payload pronto per essere inviato ad /entry/store")
     # print(payload) # Uncomment per debug completo del payload
     if TESTING:
-        print("TESTING=True -> Il programma è stato avviato in modalita testing quindi non invio la richiesta.")
+        print("TESTING=True. Il programma è stato avviato in modalita testing quindi non invio la richiesta.")
         print("Simulo una prenotazione avvenuta correttamente per terminare.")
         return "TEST_ENTRY"
 
@@ -219,7 +220,7 @@ def do_store_and_confirm(date_str, chosen_range, duration_seconds):
     # print("   /entry/confirm status:", r2.status_code) # Uncomment per debug completo dello status
     try:
         j2 = r2.json()
-        print("   /entry/confirm response snippet:", {k: j2.get(k) for k in ("codice_prenotazione", "entry") if k in j2})
+        # print("   /entry/confirm response snippet:", {k: j2.get(k) for k in ("codice_prenotazione", "entry") if k in j2})
     except Exception:
         print("   /entry/confirm risposta non JSON (primi 400 char):")
         print(r2.text[:400])
@@ -232,6 +233,7 @@ def main():
         delta = (target - now).total_seconds()
         print(f"[0/8] Attualmente sono le {now.time().strftime('%H:%M:%S')}. Attendo le 07:00 per eseguire. Tempo rimasto: ({int(delta)} secondi)")
         time.sleep(delta)
+        now = datetime.now(TZ)
         print("[0/8] Sono le ore 7:00. Procedo con il login e la prenotazione")
     else:
         print(f"[0/8] È già passata l’ora target ({now.time().strftime('%H:%M:%S')}). Procedo subito con il login e la prenotazione")
@@ -242,6 +244,7 @@ def main():
     attempt = 1
 
     while True:
+        now = datetime.now(TZ)
         print(f"\n--- Tentativo #{attempt} ({now.time().strftime('%H:%M:%S')}) ---")
         today, chosen_range, duration = find_slot_for_today()
 
