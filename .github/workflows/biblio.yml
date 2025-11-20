@@ -24,7 +24,7 @@ jobs:
       
       - name: Testing Neofetch
         run: |
-          python3 -m pip install neofetch
+          sudo apt-get install -y neofetch
           neofetch
 
       - name: Run Bibliomatic
