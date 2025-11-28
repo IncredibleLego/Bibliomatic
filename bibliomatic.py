@@ -226,46 +226,86 @@ def do_store_and_confirm(date_str, chosen_range, duration_seconds):
         print(r2.text[:400])
     return entry_id
 
+# Controlla disponibilità di uno slot specifico
+def check_slot_availability(date_str, slot):
+    start_s, end_s = slot.split("-")
+    start_dt = datetime.fromisoformat(f"{date_str}T{start_s}")
+    end_dt = datetime.fromisoformat(f"{date_str}T{end_s}")
+    duration = int((end_dt - start_dt).total_seconds())
+
+    if duration <= 0:
+        print(f"   Slot non valido, skip: {slot}")
+        return None
+
+    sched = schedule_query(date_str, SERVICE_ID, AREA_ID, duration)
+    if not sched:
+        return None
+
+    schedule_block = sched.get("schedule", sched)
+    day_block = schedule_block.get(date_str)
+    if not day_block:
+        return None
+
+    info = day_block.get(slot)
+    if info and (not info.get("reserved", True)) and int(info.get("disponibili", 0)) > 0:
+        return duration
+
+    return None
+
+
 def main():
     now = datetime.now(TZ)
     target = now.replace(hour=7, minute=0, second=0, microsecond=0)
     if now < target:
         delta = (target - now).total_seconds()
-        print(f"[0/8] Attualmente sono le {now.time().strftime('%H:%M:%S')}. Attendo le 07:00 per eseguire. Tempo rimasto: ({int(delta)} secondi)")
+        print(f"[0/8] Attendo le 07:00 ({int(delta)} secondi)")
         time.sleep(delta)
-        now = datetime.now(TZ)
-        print("[0/8] Sono le ore 7:00. Procedo con il login e la prenotazione")
-    else:
-        print(f"[0/8] È già passata l’ora target ({now.time().strftime('%H:%M:%S')}). Procedo subito con il login e la prenotazione")
 
     login_cas_and_auth()
+
+    pending_slots = set(PREFERRED_SLOTS)
+    today = datetime.now(TZ).date().isoformat()
 
     start_time = time.time()
     attempt = 1
 
-    while True:
+    while pending_slots:
         now = datetime.now(TZ)
-        print(f"\n--- Tentativo #{attempt} ({now.time().strftime('%H:%M:%S')}) ---")
-        today, chosen_range, duration = find_slot_for_today()
+        print(f"\n--- Tentativo #{attempt} ({now.strftime('%H:%M:%S')}) ---")
+        print("Slot ancora da prenotare:", sorted(pending_slots))
 
-        if chosen_range:
-            print(f"[6/8] Slot trovato: {chosen_range}. Procedo...")
-            entry = do_store_and_confirm(today, chosen_range, duration)
-            if entry:
-                print("PRENOTAZIONE EFFETTUATA CORRETTAMENTE")
-                return
-            else:
-                print("Prenotazione fallita, riprovo...")
+        booked_this_round = set()
+
+        for slot in list(pending_slots):
+            print(f"[6/8] Controllo slot {slot}...")
+            duration = check_slot_availability(today, slot)
+
+            if duration:
+                print(f" -> Slot disponibile! Prenoto {slot}")
+                entry = do_store_and_confirm(today, slot, duration)
+
+                if entry:
+                    print(f" -> Prenotazione OK: {slot}")
+                    booked_this_round.add(slot)
+                else:
+                    print(f" -> Errore prenotazione per {slot}")
+
+        pending_slots -= booked_this_round
+
+        if not pending_slots:
+            print("TUTTI GLI SLOT PRENOTATI CON SUCCESSO")
+            return
 
         elapsed = time.time() - start_time
-
         if elapsed > MAX_RETRY_TIME:
-            print("Tempo massimo superato. Interrompo.")
+            print("Tempo massimo superato.")
+            print("Slot NON prenotati:", sorted(pending_slots))
             return
-        
-        print(f"Nessuno slot disponibile. Riprovo tra {RETRY_INTERVAL} secondi...")
+
+        print(f"Riprovo tra {RETRY_INTERVAL} secondi...")
         time.sleep(RETRY_INTERVAL)
         attempt += 1
+
 
 if __name__ == "__main__":
     main()
