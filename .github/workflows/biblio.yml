@@ -2,7 +2,7 @@ name: Bibliomatic Auto Booking
 
 on:
   schedule:
-    - cron: "50 5 * 1-6,9-12 1-5"   # Orario in UTC. Esempio: 7:00 italiane -> 6:00 UTC. Va aggiornato per l'ora legale/invernale
+    - cron: "50 5 * 3-6,9-11 1-5"   # Orario in UTC. Esempio: 7:00 italiane -> 6:00 UTC. Va aggiornato per l'ora legale/invernale
   workflow_dispatch: {}
 
 jobs:
