@@ -21,7 +21,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install requests beautifulsoup4 python-dotenv
+          pip install playwright
+          python -m playwright install --with-deps chromium
 
       - name: Run Bibliomatic
         env:
