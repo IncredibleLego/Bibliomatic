@@ -12,11 +12,15 @@ Automazione prenotazione Biblioteca Unimi usando browser headless reale:
 import json
 import os
 import time
+import builtins
 from datetime import datetime
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
+
+print = partial(builtins.print, flush=True)
 
 CAS_LOGIN_URL = (
     "https://cas.unimi.it/login?service="
@@ -431,6 +435,7 @@ def maybe_wait_until_7am():
 
 
 def main():
+    print("[STEP] entro in main()")
     print("=== BIBLIOMATIC (PLAYWRIGHT) START ===")
     print("ENABLE =", ENABLE)
     print("TESTING =", TESTING)
@@ -449,10 +454,15 @@ def main():
 
     maybe_wait_until_7am()
 
+    print("[STEP] prima di sync_playwright()")
     with sync_playwright() as p:
+        print("[STEP] dentro sync_playwright()")
         print("[DBG] Avvio Chromium headless...")
+        print("[STEP] prima di chromium.launch()")
         browser = p.chromium.launch(headless=HEADLESS, args=["--disable-dev-shm-usage"])
+        print("[STEP] dopo chromium.launch()")
         context = browser.new_context(locale="it-IT", timezone_id="Europe/Rome")
+        print("[STEP] dopo browser.new_context()")
         page = context.new_page()
         print("[DBG] Browser/context/page creati")
 
@@ -524,5 +534,11 @@ def main():
 
 
 if __name__ == "__main__":
-    print("[BOOT] bibliomatic.py avviato", flush=True)
-    main()
+    print("[BOOT] bibliomatic.py avviato")
+    try:
+        main()
+    except Exception:
+        import traceback
+        print("[FATAL] Eccezione non gestita")
+        traceback.print_exc()
+        raise

@@ -26,6 +26,8 @@ jobs:
 
       - name: Run Bibliomatic
         env:
+          PYTHONUNBUFFERED: "1"
+          PYTHONFAULTHANDLER: "1"
           BIBLIO_ENABLE: ${{ vars.BIBLIO_ENABLE }}
           BIBLIO_TESTING: ${{ vars.BIBLIO_TESTING }}
 
@@ -41,7 +43,7 @@ jobs:
           BIBLIO_RETRY_INTERVAL: ${{ vars.BIBLIO_RETRY_INTERVAL }}
           BIBLIO_MAX_RETRY_TIME: ${{ vars.BIBLIO_MAX_RETRY_TIME }}
         run: |
-          python3 bibliomatic.py
+          python3 -u bibliomatic.py
 
       - name: Upload debug artifacts
         if: always()
