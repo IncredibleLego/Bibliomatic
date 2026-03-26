@@ -42,3 +42,13 @@ jobs:
           BIBLIO_MAX_RETRY_TIME: ${{ vars.BIBLIO_MAX_RETRY_TIME }}
         run: |
           python3 bibliomatic.py
+
+      - name: Upload debug artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bibliomatic-debug
+          path: |
+            cas_login_debug.png
+            cas_login_debug.html
+          if-no-files-found: ignore

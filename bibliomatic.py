@@ -143,13 +143,42 @@ class BibliomaticPW:
         print("[2/6] Invio credenziali...")
         self.page.fill('input[name="username"]', USERNAME)
         self.page.fill('input[name="password"]', PASSWORD)
-        self.page.click('button[name="submit"]')
+        print("[DBG] Cerco bottone submit con selettori multipli...")
+        submitted = False
+        submit_selectors = [
+            "button[type='submit']",
+            "input[type='submit']",
+            "button[name='submit']",
+            "#fm1 button",
+        ]
+        for selector in submit_selectors:
+            try:
+                count = self.page.locator(selector).count()
+                print(f"[DBG] selector {selector} -> count={count}")
+                if count > 0:
+                    self.page.locator(selector).first.click(timeout=8000)
+                    print(f"[DBG] Click submit riuscito con selector: {selector}")
+                    submitted = True
+                    break
+            except Exception as exc:
+                print(f"[DBG] Click fallito con {selector}: {exc}")
+
+        if not submitted:
+            print("[DBG] Nessun bottone submit cliccabile, provo ENTER su password")
+            self.page.press('input[name="password"]', "Enter")
         print("[DBG] Submit inviato, attendo redirect su portalePlanning...")
 
         try:
             self.page.wait_for_url("**/portalePlanning/**", timeout=40000)
         except PlaywrightTimeoutError as exc:
             print("[ERR] Timeout login. URL corrente:", self.page.url)
+            try:
+                self.page.screenshot(path="cas_login_debug.png", full_page=True)
+                with open("cas_login_debug.html", "w", encoding="utf-8") as handle:
+                    handle.write(self.page.content())
+                print("[ERR] Salvati cas_login_debug.png e cas_login_debug.html")
+            except Exception as dump_exc:
+                print(f"[ERR] Impossibile salvare artefatti debug login: {dump_exc}")
             raise SystemExit(
                 "Login non completato: verifica credenziali/CAS MFA o cambiamenti della pagina"
             ) from exc
