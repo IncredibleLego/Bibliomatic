@@ -199,25 +199,73 @@ class BibliomaticPW:
 
         script = """
             async () => {
+              const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+              const ensureApiLoaded = async () => {
+                if (window.grecaptcha && typeof window.grecaptcha.execute === 'function') return true;
+                const existing = document.querySelector('script[src*="recaptcha/api.js"]');
+                if (!existing) {
+                  const s = document.createElement('script');
+                  s.src = 'https://www.google.com/recaptcha/api.js?render=explicit';
+                  s.async = true;
+                  s.defer = true;
+                  document.head.appendChild(s);
+                }
+                for (let i = 0; i < 20; i++) {
+                  if (window.grecaptcha && typeof window.grecaptcha.execute === 'function') return true;
+                  await sleep(250);
+                }
+                return false;
+              };
+
+              const extractSiteKey = () => {
+                const candidates = [];
+
+                const fromAttr = document.querySelectorAll('[data-sitekey]');
+                fromAttr.forEach(el => {
+                  const k = el.getAttribute('data-sitekey');
+                  if (k) candidates.push(k);
+                });
+
+                const html = document.documentElement.outerHTML || '';
+                const re = /sitekey["'\\s:=]+([A-Za-z0-9_-]{20,})/g;
+                let m;
+                while ((m = re.exec(html)) !== null) {
+                  candidates.push(m[1]);
+                }
+
+                const uniq = [...new Set(candidates.filter(Boolean))];
+                return uniq.length ? uniq[0] : null;
+              };
+
               const tokenFromWindow = window.__bibliomatic?.recaptchaToken;
               if (tokenFromWindow) return tokenFromWindow;
 
-              try {
-                if (window.grecaptcha && typeof window.grecaptcha.execute === 'function') {
-                  const t = await window.grecaptcha.execute();
-                  if (t) {
-                    window.__bibliomatic = window.__bibliomatic || {};
-                    window.__bibliomatic.recaptchaToken = t;
-                    return t;
-                  }
-                }
-              } catch (_) {}
+              const ready = await ensureApiLoaded();
+              if (!ready) return null;
 
-              const hidden = document.querySelector('textarea[name="g-recaptcha-response"], textarea[id*="g-recaptcha-response"]');
-              if (hidden && hidden.value) {
-                window.__bibliomatic = window.__bibliomatic || {};
-                window.__bibliomatic.recaptchaToken = hidden.value;
-                return hidden.value;
+              const siteKey = extractSiteKey();
+              if (!siteKey) return null;
+
+              const actions = ['store', 'entry_store', 'booking', 'submit', 'homepage'];
+              for (const action of actions) {
+                try {
+                  const token = await new Promise((resolve, reject) => {
+                    window.grecaptcha.ready(() => {
+                      window.grecaptcha.execute(siteKey, { action })
+                        .then(resolve)
+                        .catch(reject);
+                    });
+                  });
+
+                  if (typeof token === 'string' && token.length > 20) {
+                    window.__bibliomatic = window.__bibliomatic || {};
+                    window.__bibliomatic.recaptchaToken = token;
+                    window.__bibliomatic.recaptchaAction = action;
+                    window.__bibliomatic.recaptchaSiteKey = siteKey;
+                    return token;
+                  }
+                } catch (_) {}
               }
 
               return null;
@@ -226,7 +274,9 @@ class BibliomaticPW:
         token = self.page.evaluate(script)
         if isinstance(token, str) and len(token) > 20:
             self.recaptcha_token = token
-            print("[DBG] Token ottenuto via evaluate/grecaptcha")
+            action = self.page.evaluate("() => window.__bibliomatic?.recaptchaAction || null")
+            sitekey = self.page.evaluate("() => window.__bibliomatic?.recaptchaSiteKey || null")
+            print(f"[DBG] Token ottenuto via grecaptcha.execute (action={action}, sitekey={sitekey})")
             return token
 
         token = self.page.evaluate("() => window.__bibliomatic?.recaptchaToken || null")
