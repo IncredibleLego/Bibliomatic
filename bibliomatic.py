@@ -1,594 +1,311 @@
 #!/usr/bin/env python3
 """
-Bibliomatic (Playwright edition)
+Bibliomatic
+di IncredibleLego, 2025
 
-Automazione prenotazione Biblioteca Unimi usando browser headless reale:
-- login CAS con sessione browser autenticata
-- polling schedule via fetch nel contesto pagina (cookie + header browser)
-- intercettazione token reCAPTCHA generato lato client
-- POST /entry/store + /entry/confirm senza servizi captcha esterni
+Script automatico per prenotazione Biblioteca Unimi via portalePlanningAPI che:
+- Attende siano passate le 7:00 (orario a cui aprono le prenotazioni)
+- Effettua login Unimi
+- Controlla schedule i posti disponibili per la data odierna nelle fasce orarie prescelte
+- Compone il payload esattamente come fornito e lo invia tramite API al server
+- Effettuta con successo la prenotazione
 """
 
-import json
 import os
+import requests
 import time
-import builtins
+from bs4 import BeautifulSoup
 from datetime import datetime
-from functools import partial
 from zoneinfo import ZoneInfo
+from urllib.parse import unquote
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-from playwright.sync_api import sync_playwright
+USERNAME = os.getenv("BIBLIO_USERNAME") # Email Unimi es. mario.rossi@studenti.unimi.it
+PASSWORD = os.getenv("BIBLIO_PASSWORD") # Password Unimi
+USER_CF = os.getenv("BIBLIO_CF") # Codice Fiscale es. RSSMRA85M01H501U
+USER_NAME = os.getenv("BIBLIO_NAME") # Nome utente es. Mario Rossi
 
-print = partial(builtins.print, flush=True)
+AREA_ID = int(os.getenv("BIBLIO_AREA", "25")) # BICF = 25
+SERVICE_ID = int(os.getenv("BIBLIO_SERVICE", "50")) # 1° Piano Last Minute = 50, Ground Floor = 92, Aula Studio = 90
 
+slots_raw = os.getenv("BIBLIO_SLOTS", "10:00-13:00") # Lista di fasce orarie preferite, separate da virgola es. "09:00-11:00,11:00-13:00,13:00-15:00"
+PREFERRED_SLOTS = [s.strip() for s in slots_raw.split(",") if s.strip()]
+
+RETRY_INTERVAL = int(os.getenv("BIBLIO_RETRY_INTERVAL", "30")) # Secondi tra un tentativo e l'altro. Default 30s
+MAX_RETRY_TIME = int(os.getenv("BIBLIO_MAX_RETRY_TIME", "900")) # Tempo massimo di tentativi effettuati. Default 900s (15 minuti)
+
+# Interpreter booleani
+def str_to_bool(val):
+    return str(val).strip().lower() in ("1", "true", "yes")
+
+TESTING = str_to_bool(os.getenv("BIBLIO_TESTING", "false")) # Se True, completa tutto ma non invia la richieste di prenotazione finale (per testing)
+ENABLE  = str_to_bool(os.getenv("BIBLIO_ENABLE", "true")) # Se False, disabilita l'esecuzione dello script
+
+print("=== BIBLIOMATIC START ===")
+print("ENABLE =", ENABLE)
+print("TESTING =", TESTING)
+print("SLOTS =", PREFERRED_SLOTS)
+print("AREA =", AREA_ID)
+print("SERVICE_ID =", SERVICE_ID)
+print("RETRY_INTERVAL =", RETRY_INTERVAL)
+print("MAX RETRY TIME (minuti) =", MAX_RETRY_TIME // 60)
+print("==========================")
+
+if not ENABLE:
+    print("BIBLIO_ENABLE=False. Lo script è disattivato, esco.")
+    exit()
+
+# Endpoints: CAS login, portalePlanningAPI
 CAS_LOGIN_URL = (
     "https://cas.unimi.it/login?service="
     "https%3A%2F%2Fprenotabiblio.sba.unimi.it%2Fauth%2Fauth_planning.php"
 )
-PORTALE_BIBLIO_URL = "https://prenotabiblio.sba.unimi.it/portalePlanning/biblio"
 BASE_API = "https://prenotabiblio.sba.unimi.it/portalePlanningAPI/api"
+PORTALE_BIBLIO_URL = "https://prenotabiblio.sba.unimi.it/portalePlanning/biblio"
+
 TZ = ZoneInfo("Europe/Rome")
+s = requests.Session()
+s.headers.update({"User-Agent": "Mozilla/5.0 (auto-book-ready)", "Accept": "application/json, text/javascript, */*; q=0.01"})
 
+# Effettua login CAS e ottiene cookie per portalePlanningAPI
+def login_cas_and_auth():
+    print("[1/8] GET pagina login Biblioteca...")
+    r = s.get(CAS_LOGIN_URL)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    hidden = {i.get("name"): i.get("value", "") for i in soup.find_all("input", type="hidden") if i.get("name")}
+    hidden["username"] = USERNAME
+    hidden["password"] = PASSWORD
+    print("  SUCCESSO! Pagina login caricata.")
 
-def str_to_bool(value: str) -> bool:
-    return str(value).strip().lower() in ("1", "true", "yes")
+    print("[2/8] Passaggio in POST delle credenziali CAS...")
+    r2 = s.post(CAS_LOGIN_URL, data=hidden, allow_redirects=False)
+    if r2.status_code >= 400:
+        raise SystemExit(f"Errore login CAS (status {r2.status_code})")
+    if "Location" not in r2.headers:
+        raise SystemExit("Nessun redirect con ticket CAS trovato nella risposta")
+    print("  SUCCESSO! Credenziali CAS inviate. Login eseguito.")
 
+    redirect_url = unquote(r2.headers["Location"])
+    print("[3/8] Seguo il redirect auth_planning verso portalePlanningAPI...")
+    r3 = s.get(redirect_url, allow_redirects=True)
+    if r3.status_code >= 400:
+        raise SystemExit(f"Errore accesso auth_planning (status {r3.status_code})")
+    print("  SUCCESSO! Accesso auth_planning completato.")
 
-def required_env(name: str) -> str:
-    value = os.getenv(name)
-    if not value:
-        raise SystemExit(f"Variabile ambiente mancante: {name}")
-    print(f"[ENV] {name}=OK")
-    return value
+    print("[4/8] Apro la pagina principale del portale per popolare i cookie interni...")
+    r4 = s.get(PORTALE_BIBLIO_URL)
+    print("  Status pagina principale:", r4.status_code)
+    print("  SUCCESSO! Cookie interni popolati.")
 
-
-USERNAME = required_env("BIBLIO_USERNAME")
-PASSWORD = required_env("BIBLIO_PASSWORD")
-USER_CF = required_env("BIBLIO_CF")
-USER_NAME = required_env("BIBLIO_NAME")
-
-AREA_ID = int(os.getenv("BIBLIO_AREA", "25"))
-SERVICE_ID = int(os.getenv("BIBLIO_SERVICE", "50"))
-PREFERRED_SLOTS = [
-    s.strip()
-    for s in os.getenv("BIBLIO_SLOTS", "10:00-13:00").split(",")
-    if s.strip()
-]
-RETRY_INTERVAL = int(os.getenv("BIBLIO_RETRY_INTERVAL", "30"))
-MAX_RETRY_TIME = int(os.getenv("BIBLIO_MAX_RETRY_TIME", "900"))
-TESTING = str_to_bool(os.getenv("BIBLIO_TESTING", "false"))
-ENABLE = str_to_bool(os.getenv("BIBLIO_ENABLE", "true"))
-HEADLESS = True
-
-
-class BibliomaticPW:
-    def __init__(self, page):
-        self.page = page
-        self.recaptcha_token = None
-
-    def install_hooks(self):
-        print("[HOOK] Installo hook JS per cattura token reCAPTCHA...")
-        self.page.add_init_script(
-            """
-            (() => {
-              window.__bibliomatic = window.__bibliomatic || { recaptchaToken: null };
-              const capture = (token) => {
-                if (typeof token === 'string' && token.length > 20) {
-                  window.__bibliomatic.recaptchaToken = token;
-                }
-              };
-
-              const patchGrecaptcha = () => {
-                if (!window.grecaptcha || window.grecaptcha.__bibliomaticPatched) return;
-                window.grecaptcha.__bibliomaticPatched = true;
-                const originalExecute = window.grecaptcha.execute?.bind(window.grecaptcha);
-                if (originalExecute) {
-                  window.grecaptcha.execute = (...args) => {
-                    const out = originalExecute(...args);
-                    Promise.resolve(out).then(capture).catch(() => {});
-                    return out;
-                  };
-                }
-              };
-
-              const patchFetch = () => {
-                if (!window.fetch || window.fetch.__bibliomaticPatched) return;
-                const originalFetch = window.fetch.bind(window);
-                const wrapped = async (...args) => {
-                  const req = args[1] || {};
-                  const body = req.body;
-                  if (typeof body === 'string' && body.includes('recaptchaToken')) {
-                    try {
-                      const parsed = JSON.parse(body);
-                      capture(parsed.recaptchaToken);
-                    } catch (_) {}
-                  }
-                  const resp = await originalFetch(...args);
-                  return resp;
-                };
-                wrapped.__bibliomaticPatched = true;
-                window.fetch = wrapped;
-              };
-
-              patchGrecaptcha();
-              patchFetch();
-              setInterval(() => {
-                patchGrecaptcha();
-                patchFetch();
-              }, 500);
-            })();
-            """
-        )
-
-        def on_request(request):
-            if "/entry/store" in request.url and request.method == "POST":
-                print("[HOOK] Intercettata request POST /entry/store")
-                data = request.post_data or ""
-                if data:
-                    try:
-                        payload = json.loads(data)
-                        token = payload.get("recaptchaToken")
-                        if isinstance(token, str) and len(token) > 20:
-                            self.recaptcha_token = token
-                            print("[HOOK] Token reCAPTCHA catturato da request /entry/store")
-                        else:
-                            print("[HOOK] /entry/store senza token valido")
-                    except Exception:
-                        print("[HOOK] Impossibile parse request body /entry/store")
-
-        self.page.on("request", on_request)
-
-    def login(self):
-        print("[1/6] Apro CAS login...")
-        self.page.goto(CAS_LOGIN_URL, wait_until="domcontentloaded")
-        print("[DBG] URL dopo goto CAS:", self.page.url)
-
-        print("[2/6] Invio credenziali...")
-        self.page.fill('input[name="username"]', USERNAME)
-        self.page.fill('input[name="password"]', PASSWORD)
-        print("[DBG] Cerco bottone submit con selettori multipli...")
-        submitted = False
-        submit_selectors = [
-            "button[type='submit']",
-            "input[type='submit']",
-            "button[name='submit']",
-            "#fm1 button",
-        ]
-        for selector in submit_selectors:
-            try:
-                count = self.page.locator(selector).count()
-                print(f"[DBG] selector {selector} -> count={count}")
-                if count > 0:
-                    self.page.locator(selector).first.click(timeout=8000)
-                    print(f"[DBG] Click submit riuscito con selector: {selector}")
-                    submitted = True
-                    break
-            except Exception as exc:
-                print(f"[DBG] Click fallito con {selector}: {exc}")
-
-        if not submitted:
-            print("[DBG] Nessun bottone submit cliccabile, provo ENTER su password")
-            self.page.press('input[name="password"]', "Enter")
-        print("[DBG] Submit inviato, attendo redirect su portalePlanning...")
-
-        try:
-            self.page.wait_for_url("**/portalePlanning/**", timeout=40000)
-        except PlaywrightTimeoutError as exc:
-            print("[ERR] Timeout login. URL corrente:", self.page.url)
-            try:
-                self.page.screenshot(path="cas_login_debug.png", full_page=True)
-                with open("cas_login_debug.html", "w", encoding="utf-8") as handle:
-                    handle.write(self.page.content())
-                print("[ERR] Salvati cas_login_debug.png e cas_login_debug.html")
-            except Exception as dump_exc:
-                print(f"[ERR] Impossibile salvare artefatti debug login: {dump_exc}")
-            raise SystemExit(
-                "Login non completato: verifica credenziali/CAS MFA o cambiamenti della pagina"
-            ) from exc
-
-        print("[3/6] Sessione autenticata, apro pagina biblio...")
-        self.page.goto(PORTALE_BIBLIO_URL, wait_until="networkidle")
-        print("[DBG] URL pagina biblio:", self.page.url)
-
-    def maybe_trigger_recaptcha(self):
-        print("[DBG] Provo a recuperare token reCAPTCHA...")
-        if self.recaptcha_token:
-            print("[DBG] Token già in cache (hook request)")
-            return self.recaptcha_token
-
-        script = """
-            async () => {
-              const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
-              const ensureApiLoaded = async () => {
-                if (window.grecaptcha && typeof window.grecaptcha.execute === 'function') return true;
-                const existing = document.querySelector('script[src*="recaptcha/api.js"]');
-                if (!existing) {
-                  const s = document.createElement('script');
-                  s.src = 'https://www.google.com/recaptcha/api.js?render=explicit';
-                  s.async = true;
-                  s.defer = true;
-                  document.head.appendChild(s);
-                }
-                for (let i = 0; i < 20; i++) {
-                  if (window.grecaptcha && typeof window.grecaptcha.execute === 'function') return true;
-                  await sleep(250);
-                }
-                return false;
-              };
-
-              const extractSiteKey = () => {
-                const candidates = [];
-
-                const fromAttr = document.querySelectorAll('[data-sitekey]');
-                fromAttr.forEach(el => {
-                  const k = el.getAttribute('data-sitekey');
-                  if (k) candidates.push(k);
-                });
-
-                const html = document.documentElement.outerHTML || '';
-                const re = /sitekey["'\\s:=]+([A-Za-z0-9_-]{20,})/g;
-                let m;
-                while ((m = re.exec(html)) !== null) {
-                  candidates.push(m[1]);
-                }
-
-                const uniq = [...new Set(candidates.filter(Boolean))];
-                return uniq.length ? uniq[0] : null;
-              };
-
-              const tokenFromWindow = window.__bibliomatic?.recaptchaToken;
-              if (tokenFromWindow) return tokenFromWindow;
-
-              const ready = await ensureApiLoaded();
-              if (!ready) return null;
-
-              const siteKey = extractSiteKey();
-              if (!siteKey) return null;
-
-              const actions = ['store', 'entry_store', 'booking', 'submit', 'homepage'];
-              for (const action of actions) {
-                try {
-                  const token = await new Promise((resolve, reject) => {
-                    window.grecaptcha.ready(() => {
-                      window.grecaptcha.execute(siteKey, { action })
-                        .then(resolve)
-                        .catch(reject);
-                    });
-                  });
-
-                  if (typeof token === 'string' && token.length > 20) {
-                    window.__bibliomatic = window.__bibliomatic || {};
-                    window.__bibliomatic.recaptchaToken = token;
-                    window.__bibliomatic.recaptchaAction = action;
-                    window.__bibliomatic.recaptchaSiteKey = siteKey;
-                    return token;
-                  }
-                } catch (_) {}
-              }
-
-              return null;
-            }
-        """
-        token = self.page.evaluate(script)
-        if isinstance(token, str) and len(token) > 20:
-            self.recaptcha_token = token
-            action = self.page.evaluate("() => window.__bibliomatic?.recaptchaAction || null")
-            sitekey = self.page.evaluate("() => window.__bibliomatic?.recaptchaSiteKey || null")
-            print(f"[DBG] Token ottenuto via grecaptcha.execute (action={action}, sitekey={sitekey})")
-            return token
-
-        token = self.page.evaluate("() => window.__bibliomatic?.recaptchaToken || null")
-        if isinstance(token, str) and len(token) > 20:
-            self.recaptcha_token = token
-            print("[DBG] Token recuperato da window.__bibliomatic")
-            return token
-
-        print("[DBG] Nessun token reCAPTCHA disponibile al momento")
+# Richiesta schedule per data, service_id, area_id, durata
+def schedule_query(date_str, service_id, area_id, duration_seconds):
+    url = f"{BASE_API}/entry/{service_id}/schedule/{date_str}/{area_id}/{duration_seconds}"
+    params = {"user_primary": USER_CF}
+    r = s.get(url, params=params)
+    if r.status_code != 200:
+        print("    schedule status:", r.status_code)
+        return None
+    try:
+        return r.json()
+    except Exception:
+        print("    schedule: risposta non JSON")
         return None
 
-    def fetch_schedule(self, date_str: str, duration: int):
-        endpoint = (
-            f"{BASE_API}/entry/{SERVICE_ID}/schedule/{date_str}/{AREA_ID}/{duration}"
-            f"?user_primary={USER_CF}"
-        )
-        print(f"[DBG] GET schedule: {endpoint}")
-        result = self.page.evaluate(
-            """
-            async (url) => {
-              const response = await fetch(url, {
-                method: 'GET',
-                headers: {
-                  'Accept': 'application/json, text/plain, */*',
-                  'X-Requested-With': 'XMLHttpRequest'
-                },
-                credentials: 'include'
-              });
-              const text = await response.text();
-              let data = null;
-              try { data = JSON.parse(text); } catch (_) {}
-              return { ok: response.ok, status: response.status, data, text };
-            }
-            """,
-            endpoint,
-        )
-        print(
-            f"[DBG] schedule esito: ok={result.get('ok')} status={result.get('status')}"
-        )
-        return result
+def find_slot_for_today():
+    today = datetime.now(TZ).date().isoformat()
+    print(f"[5/8] Data corrente: {today}. Orari selezionati: {PREFERRED_SLOTS}")
+    for slot in PREFERRED_SLOTS:
+        start_s, end_s = slot.split("-")
+        start_dt = datetime.fromisoformat(f"{today}T{start_s}")
+        end_dt = datetime.fromisoformat(f"{today}T{end_s}")
+        duration = int((end_dt - start_dt).total_seconds())
+        if duration <= 0:
+            print("   Skip di slot con durata non valida:", slot)
+            continue
 
-    def slot_available(self, date_str: str, slot: str, duration: int) -> bool:
-        print(f"[DBG] Verifico slot={slot} durata={duration}")
-        schedule = self.fetch_schedule(date_str, duration)
-        if not schedule.get("ok"):
-            print(f"   schedule status non OK: {schedule.get('status')}")
-            return False
+        # TODO: aggiungere ulteriori controlli sugli orari non validi es. formati sbagliati o incorretti
 
-        data = schedule.get("data")
-        if not isinstance(data, dict):
-            print("   schedule risposta non JSON valida")
-            return False
-
-        schedule_block = data.get("schedule", data)
-        day_block = schedule_block.get(date_str) if isinstance(schedule_block, dict) else None
-        if not isinstance(day_block, dict):
-            return False
-
+        # Itera sulla data odierna gli orari selezionati e ritorna il primo disponibile
+        print(f"  Provo slot {slot} (durata {duration//3600} ore)...")
+        sched = schedule_query(today, SERVICE_ID, AREA_ID, duration)
+        if not sched:
+            print("   Nessuno schedule restituito per questa durata.")
+            continue
+        # Estraggo day block
+        schedule_block = sched.get("schedule") if isinstance(sched, dict) else None
+        if schedule_block is None:
+            # fallback: situazione in cui sched è già mapping date->...
+            schedule_block = sched
+        day_block = None
+        if isinstance(schedule_block, dict):
+            day_block = schedule_block.get(today)
+            if not day_block:
+                # cerca una chiave che contenga la data
+                for k, v in schedule_block.items():
+                    if k.startswith(today[:7]):
+                        day_block = v
+                        break
+        if not day_block:
+            print("   Nessuna fascia per la data nel JSON.")
+            continue
+        # Controllo esatto match della fascia richiesta
         info = day_block.get(slot)
-        if not isinstance(info, dict):
-            print(f"[DBG] Slot {slot} non presente nel day_block")
-            return False
+        # Controlla che sia libera e con posti disponibili
+        if info and (not info.get("reserved", True)) and int(info.get("disponibili", 0)) > 0:
+            print(f"   -> Trovata fascia libera esatta: {slot} (posti disponibili = {info.get('disponibili')})")
+            return today, slot, duration
+        print("   -> Nessun match esatto per questa durata.")
+    return None, None, None
 
-        reserved = bool(info.get("reserved", True))
-        available = int(info.get("disponibili", 0))
-        print(
-            f"[DBG] Slot info reserved={reserved} disponibili={available}"
-        )
-        return (not reserved) and (available > 0)
+# Converte data+ora in epoch timestamp
+def to_epoch(date_str, time_hm):
+    # date_str YYYY-MM-DD, time_hm "HH:MM"
+    dt = datetime.fromisoformat(f"{date_str}T{time_hm}")
+    dt = dt.replace(tzinfo=TZ)
+    return int(dt.timestamp())
 
-    def to_epoch(self, date_str: str, hm: str) -> int:
-        dt = datetime.fromisoformat(f"{date_str}T{hm}").replace(tzinfo=TZ)
-        return int(dt.timestamp())
+# Esegue salvataggio e conferma della prenotazione
+def do_store_and_confirm(date_str, chosen_range, duration_seconds):
+    start_h, _ = chosen_range.split("-")
+    start_epoch = to_epoch(date_str, start_h)
+    end_epoch = start_epoch + duration_seconds
 
-    def build_payload(self, date_str: str, slot: str, duration_seconds: int, token: str):
-        start_h, _ = slot.split("-")
-        start_epoch = self.to_epoch(date_str, start_h)
-        end_epoch = start_epoch + duration_seconds
+    payload = {
+        "reservation_number": 0,
+        "cliente": "biblio",
+        "start_time": start_epoch,
+        "end_time": end_epoch,
+        "durata": duration_seconds,
+        "entry_type": SERVICE_ID,
+        "area": AREA_ID,
+        "public_primary": USER_CF,
+        "utente": {
+            "codice_fiscale": USER_CF,
+            "cognome_nome": USER_NAME,
+            "email": USERNAME
+        },
+        "servizio": {},
+        "backoffice": {},
+        "risorsa": None,
+        "recaptchaToken": None,
+        "timezone": "Europe/Rome"
+    }
+    print(" SUCCESSO! Payload di prenotazione composto.")
 
-        payload = {
-            "reservation_number": 0,
-            "cliente": "biblio",
-            "start_time": start_epoch,
-            "end_time": end_epoch,
-            "durata": str(duration_seconds),
-            "entry_type": SERVICE_ID,
-            "area": AREA_ID,
-            "public_primary": USER_CF,
-            "utente": {
-                "codice_fiscale": USER_CF,
-                "cognome_nome": USER_NAME,
-                "email": USERNAME,
-            },
-            "servizio": {},
-            "backoffice": {},
-            "risorsa": None,
-            "recaptchaToken": token,
-            "timezone": "Europe/Rome",
-        }
-        print(
-            "[DBG] Payload pronto: "
-            f"start={payload['start_time']} end={payload['end_time']} "
-            f"durata={payload['durata']} token_len={len(token)}"
-        )
-        return payload
+    print("[7/8] Payload pronto per essere inviato ad /entry/store")
+    # print(payload) # Uncomment per debug completo del payload
+    if TESTING:
+        print("TESTING=True. Il programma è stato avviato in modalita testing quindi non invio la richiesta.")
+        print("Simulo una prenotazione avvenuta correttamente per terminare.")
+        return "TEST_ENTRY"
 
-    def store_and_confirm(self, payload):
-        if TESTING:
-            print("TESTING=True: simulo prenotazione senza POST finale")
-            return "TEST_ENTRY"
+    r = s.post(f"{BASE_API}/entry/store", json=payload)
+    # print("   /entry/store status:", r.status_code) # Uncomment per debug completo dello status
+    try:
+        j = r.json()
+    except Exception:
+        print("   Risposta non JSON (primi 400 char):")
+        print(r.text[:400])
+        return None
+    # print("   /entry/store response keys:", list(j.keys())[:10]) # Uncomment per debug completo delle keys
+    entry_id = j.get("entry")
+    if not entry_id:
+        print("   ERRORE: nessun 'entry' nel JSON di risposta. JSON completo:")
+        print(j)
+        return None
+    print("   SUCCESSO! Prenotazione salvata con entry id:", entry_id)
 
-        print("[DBG] POST /entry/store in corso...")
-        store_response = self.page.evaluate(
-            """
-            async (baseApi, payload) => {
-              const response = await fetch(`${baseApi}/entry/store`, {
-                method: 'POST',
-                credentials: 'include',
-                headers: {
-                  'Accept': 'application/json, text/plain, */*',
-                  'Content-Type': 'application/json;charset=UTF-8',
-                  'X-Requested-With': 'XMLHttpRequest'
-                },
-                body: JSON.stringify(payload)
-              });
-              const text = await response.text();
-              let data = null;
-              try { data = JSON.parse(text); } catch (_) {}
-              return { ok: response.ok, status: response.status, data, text };
-            }
-            """,
-            BASE_API,
-            payload,
-        )
+    print(f"[8/8] Confermo la prenotazione con entry {entry_id}...")
+    r2 = s.post(f"{BASE_API}/entry/confirm/{entry_id}")
+    # print("   /entry/confirm status:", r2.status_code) # Uncomment per debug completo dello status
+    try:
+        j2 = r2.json()
+        # print("   /entry/confirm response snippet:", {k: j2.get(k) for k in ("codice_prenotazione", "entry") if k in j2})
+    except Exception:
+        print("   /entry/confirm risposta non JSON (primi 400 char):")
+        print(r2.text[:400])
+    return entry_id
 
-        if not store_response.get("ok"):
-            print("   Store fallita:", store_response.get("status"))
-            print("   Body:", (store_response.get("text") or "")[:500])
-            return None
-
-        data = store_response.get("data") or {}
-        print("[DBG] Store OK, risposta JSON:", data)
-        entry_id = data.get("entry")
-        if not entry_id:
-            print("   Nessun entry nella risposta store:", data)
-            return None
-
-        print(f"[DBG] POST /entry/confirm/{entry_id} in corso...")
-        confirm_response = self.page.evaluate(
-            """
-            async (baseApi, entryId) => {
-              const response = await fetch(`${baseApi}/entry/confirm/${entryId}`, {
-                method: 'POST',
-                credentials: 'include',
-                headers: {
-                  'Accept': 'application/json, text/plain, */*',
-                  'X-Requested-With': 'XMLHttpRequest'
-                }
-              });
-              const text = await response.text();
-              let data = null;
-              try { data = JSON.parse(text); } catch (_) {}
-              return { ok: response.ok, status: response.status, data, text };
-            }
-            """,
-            BASE_API,
-            entry_id,
-        )
-
-        if not confirm_response.get("ok"):
-            print("   Conferma fallita:", confirm_response.get("status"))
-            print("   Body:", (confirm_response.get("text") or "")[:500])
-            return None
-
-        print("[DBG] Confirm OK:", confirm_response.get("data"))
-
-        return entry_id
-
-
-def slot_duration_seconds(date_str: str, slot: str) -> int:
+# Controlla disponibilità di uno slot specifico
+def check_slot_availability(date_str, slot):
     start_s, end_s = slot.split("-")
     start_dt = datetime.fromisoformat(f"{date_str}T{start_s}")
     end_dt = datetime.fromisoformat(f"{date_str}T{end_s}")
     duration = int((end_dt - start_dt).total_seconds())
+
     if duration <= 0:
-        raise ValueError(f"Slot non valido: {slot}")
-    return duration
+        print(f"   Slot non valido, skip: {slot}")
+        return None
 
+    sched = schedule_query(date_str, SERVICE_ID, AREA_ID, duration)
+    if not sched:
+        return None
 
-def maybe_wait_until_7am():
-    now = datetime.now(TZ)
-    target = now.replace(hour=7, minute=0, second=0, microsecond=0)
-    if now < target:
-        delta = int((target - now).total_seconds())
-        print(f"[0/6] Attendo le 07:00 ({delta} secondi)")
-        while True:
-            now = datetime.now(TZ)
-            if now >= target:
-                print("[0/6] Attesa terminata, sono le", now.strftime("%H:%M:%S"))
-                break
-            remaining = int((target - now).total_seconds())
-            print(f"[0/6] Countdown attesa: {remaining} secondi")
-            time.sleep(min(30, max(1, remaining)))
-    else:
-        print("[0/6] Sono già oltre le 07:00, nessuna attesa")
+    schedule_block = sched.get("schedule", sched)
+    day_block = schedule_block.get(date_str)
+    if not day_block:
+        return None
+
+    info = day_block.get(slot)
+    if info and (not info.get("reserved", True)) and int(info.get("disponibili", 0)) > 0:
+        return duration
+
+    return None
 
 
 def main():
-    print("[STEP] entro in main()")
-    print("=== BIBLIOMATIC (PLAYWRIGHT) START ===")
-    print("ENABLE =", ENABLE)
-    print("TESTING =", TESTING)
-    print("HEADLESS =", HEADLESS)
-    print("SLOTS =", PREFERRED_SLOTS)
-    print("AREA =", AREA_ID)
-    print("SERVICE_ID =", SERVICE_ID)
-    print("RETRY_INTERVAL =", RETRY_INTERVAL)
-    print("MAX_RETRY_TIME (minuti) =", MAX_RETRY_TIME // 60)
-    print("Data/Ora locale =", datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S %Z"))
-    print("======================================")
+    now = datetime.now(TZ)
+    target = now.replace(hour=7, minute=0, second=0, microsecond=0)
+    if now < target:
+        delta = (target - now).total_seconds()
+        print(f"[0/8] Attendo le 07:00 ({int(delta)} secondi)")
+        time.sleep(delta)
 
-    if not ENABLE:
-        print("BIBLIO_ENABLE=False. Lo script e' disattivato, esco.")
-        return
+    login_cas_and_auth()
 
-    maybe_wait_until_7am()
+    pending_slots = set(PREFERRED_SLOTS)
+    today = datetime.now(TZ).date().isoformat()
 
-    print("[STEP] prima di sync_playwright()")
-    with sync_playwright() as p:
-        print("[STEP] dentro sync_playwright()")
-        print("[DBG] Avvio Chromium headless...")
-        print("[STEP] prima di chromium.launch()")
-        browser = p.chromium.launch(headless=HEADLESS, args=["--disable-dev-shm-usage"])
-        print("[STEP] dopo chromium.launch()")
-        context = browser.new_context(locale="it-IT", timezone_id="Europe/Rome")
-        print("[STEP] dopo browser.new_context()")
-        page = context.new_page()
-        print("[DBG] Browser/context/page creati")
+    start_time = time.time()
+    attempt = 1
 
-        bot = BibliomaticPW(page)
-        bot.install_hooks()
-        bot.login()
+    while pending_slots:
+        now = datetime.now(TZ)
+        print(f"\n--- Tentativo #{attempt} ({now.strftime('%H:%M:%S')}) ---")
+        print("Slot ancora da prenotare:", sorted(pending_slots))
 
-        today = datetime.now(TZ).date().isoformat()
-        pending_slots = set(PREFERRED_SLOTS)
+        booked_this_round = set()
 
-        started = time.time()
-        attempt = 1
+        for slot in list(pending_slots):
+            print(f"[6/8] Controllo slot {slot}...")
+            duration = check_slot_availability(today, slot)
 
-        while pending_slots:
-            print(f"\n--- Tentativo #{attempt} ({datetime.now(TZ).strftime('%H:%M:%S')}) ---")
-            print("Slot ancora da prenotare:", sorted(pending_slots))
-            print(f"[DBG] Elapsed totale: {int(time.time() - started)} secondi")
+            if duration:
+                print(f" -> Slot disponibile! Prenoto {slot}")
+                entry = do_store_and_confirm(today, slot, duration)
 
-            booked = set()
-
-            for slot in sorted(pending_slots):
-                print(f"[4/6] Controllo disponibilita slot {slot}...")
-                try:
-                    duration = slot_duration_seconds(today, slot)
-                except ValueError as exc:
-                    print("   ", exc)
-                    booked.add(slot)
-                    continue
-
-                if not bot.slot_available(today, slot, duration):
-                    print("   Slot non disponibile")
-                    continue
-
-                token = bot.maybe_trigger_recaptcha()
-                if not token:
-                    print("   Token reCAPTCHA non disponibile, skip giro")
-                    continue
-                print(f"[DBG] Token disponibile, lunghezza={len(token)}")
-
-                payload = bot.build_payload(today, slot, duration, token)
-                print("[5/6] Invio /entry/store con token reCAPTCHA...")
-                entry_id = bot.store_and_confirm(payload)
-                if entry_id:
-                    print(f"[6/6] Prenotazione confermata per {slot}, entry={entry_id}")
-                    booked.add(slot)
+                if entry:
+                    print(f" -> Prenotazione OK: {slot}")
+                    booked_this_round.add(slot)
                 else:
-                    print("   Prenotazione fallita su questo tentativo")
+                    print(f" -> Errore prenotazione per {slot}")
 
-            pending_slots -= booked
-            if not pending_slots:
-                print("TUTTI GLI SLOT PRENOTATI CON SUCCESSO")
-                context.close()
-                browser.close()
-                return
+        pending_slots -= booked_this_round
 
-            elapsed = time.time() - started
-            if elapsed > MAX_RETRY_TIME:
-                print("Tempo massimo superato. Slot non prenotati:", sorted(pending_slots))
-                context.close()
-                browser.close()
-                return
+        if not pending_slots:
+            print("TUTTI GLI SLOT PRENOTATI CON SUCCESSO")
+            return
 
-            print(f"Riprovo tra {RETRY_INTERVAL} secondi...")
-            time.sleep(RETRY_INTERVAL)
-            attempt += 1
+        elapsed = time.time() - start_time
+        if elapsed > MAX_RETRY_TIME:
+            print("Tempo massimo superato.")
+            print("Slot NON prenotati:", sorted(pending_slots))
+            return
 
-        context.close()
-        browser.close()
+        print(f"Riprovo tra {RETRY_INTERVAL} secondi...")
+        time.sleep(RETRY_INTERVAL)
+        attempt += 1
 
 
 if __name__ == "__main__":
-    print("[BOOT] bibliomatic.py avviato")
-    try:
-        main()
-    except Exception:
-        import traceback
-        print("[FATAL] Eccezione non gestita")
-        traceback.print_exc()
-        raise
+    main()
